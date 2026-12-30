@@ -1,0 +1,405 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Stash 覆写节点提取 - @HaiWaiChongLang</title>
+  <link rel="icon" href="https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/icon/color/stash.png" />
+  <style>
+    :root {
+      --bg-deep: #060b16;
+      --bg-radial: #0d1a33;
+      --card-bg: rgba(13, 22, 41, 0.88);
+      --card-border: rgba(88, 138, 255, 0.18);
+      --input-bg: #081020;
+      --input-border: rgba(96, 150, 255, 0.28);
+      --input-focus: #3b82f6;
+      --text-main: #edf2ff;
+      --text-sub: #94a8d0;
+      --tg-bg: rgba(42, 171, 238, 0.12);
+      --tg-border: rgba(42, 171, 238, 0.35);
+      --tg-text: #56c2ff;
+      --code-bg: #050912;
+      --success: #34d399;
+      --error: #f87171;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      min-height: 100vh;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: var(--text-main);
+      background: radial-gradient(circle at 50% 0%, var(--bg-radial) 0%, var(--bg-deep) 68%);
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      padding: 40px 16px 60px;
+    }
+
+    .container {
+      width: 100%;
+      max-width: 780px;
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 20px;
+      padding: 36px 28px 32px;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+    }
+
+    .header {
+      text-align: center;
+      margin-bottom: 28px;
+    }
+
+    .title-row {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+
+    .stash-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 10px;
+      box-shadow: 0 4px 14px rgba(59, 130, 246, 0.35);
+    }
+
+    h1 {
+      font-size: 26px;
+      font-weight: 700;
+      letter-spacing: 0.4px;
+      color: #f8fbff;
+    }
+
+    .channel-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: var(--tg-bg);
+      border: 1px solid var(--tg-border);
+      color: var(--tg-text);
+      font-size: 14px;
+      font-weight: 600;
+      text-decoration: none;
+      margin-bottom: 18px;
+      transition: transform 0.15s ease, background 0.15s ease;
+    }
+
+    .channel-badge:hover {
+      background: rgba(42, 171, 238, 0.22);
+      transform: translateY(-1px);
+    }
+
+    .tg-icon {
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+    }
+
+    .desc {
+      text-align: center;
+      color: var(--text-sub);
+      font-size: 14.5px;
+      line-height: 1.75;
+    }
+
+    .form-row {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+
+    .input-wrap {
+      position: relative;
+      flex: 1;
+      display: flex;
+      align-items: center;
+    }
+
+    #subUrl {
+      width: 100%;
+      height: 48px;
+      padding: 0 74px 0 14px;
+      border-radius: 12px;
+      border: 1px solid var(--input-border);
+      background: var(--input-bg);
+      color: var(--text-main);
+      font-size: 14px;
+      outline: none;
+      transition: border-color 0.2s, box-shadow 0.2s;
+    }
+
+    #subUrl::placeholder {
+      color: #5b7099;
+    }
+
+    #subUrl:focus {
+      border-color: var(--input-focus);
+      box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
+    }
+
+    .btn-paste {
+      position: absolute;
+      right: 8px;
+      height: 32px;
+      padding: 0 12px;
+      border-radius: 8px;
+      border: 1px solid rgba(148, 168, 208, 0.28);
+      background: rgba(30, 48, 86, 0.85);
+      color: #d8e5ff;
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+
+    .btn-paste:hover {
+      background: rgba(48, 76, 130, 0.95);
+      border-color: rgba(148, 168, 208, 0.5);
+    }
+
+    .btn-extract {
+      height: 48px;
+      padding: 0 22px;
+      border: none;
+      border-radius: 12px;
+      background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+      color: #ffffff;
+      font-size: 14.5px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      box-shadow: 0 6px 18px rgba(37, 99, 235, 0.35);
+      transition: opacity 0.15s, transform 0.15s;
+    }
+
+    .btn-extract:hover:not(:disabled) {
+      opacity: 0.95;
+      transform: translateY(-1px);
+    }
+
+    .btn-extract:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
+    .status {
+      min-height: 22px;
+      font-size: 13px;
+      margin-bottom: 10px;
+      color: var(--text-sub);
+    }
+
+    .status.error { color: var(--error); }
+    .status.success { color: var(--success); }
+
+    .result-box {
+      border-radius: 14px;
+      border: 1px solid var(--card-border);
+      background: var(--code-bg);
+      overflow: hidden;
+    }
+
+    .result-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 14px;
+      background: rgba(15, 27, 52, 0.85);
+      border-bottom: 1px solid rgba(88, 138, 255, 0.14);
+      font-size: 12.5px;
+      color: var(--text-sub);
+    }
+
+    .btn-copy {
+      padding: 5px 12px;
+      border-radius: 8px;
+      border: 1px solid rgba(59, 130, 246, 0.45);
+      background: rgba(59, 130, 246, 0.16);
+      color: #93c5fd;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+    }
+
+    .btn-copy:hover {
+      background: rgba(59, 130, 246, 0.3);
+      color: #ffffff;
+    }
+
+    pre {
+      margin: 0;
+      padding: 16px;
+      max-height: 440px;
+      overflow: auto;
+      font-family: "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+      font-size: 13px;
+      line-height: 1.65;
+      color: #dce8ff;
+      white-space: pre;
+      tab-size: 2;
+    }
+
+    @media (max-width: 600px) {
+      .container { padding: 28px 18px 24px; }
+      h1 { font-size: 22px; }
+      .form-row { flex-direction: column; }
+      .btn-extract { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <header class="header">
+      <div class="title-row">
+        <img
+          class="stash-icon"
+          src="https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/icon/color/stash.png"
+          alt="Stash"
+        />
+        <h1>Stash 覆写节点提取</h1>
+      </div>
+      <div>
+        <a
+          class="channel-badge"
+          href="https://t.me/HaiWaiChongLang"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <img
+            class="tg-icon"
+            src="https://raw.githubusercontent.com/Koolson/Qure/master/IconSet/Color/Telegram_X.png"
+            alt="Telegram"
+          />
+          <span>@HaiWaiChongLang</span>
+        </a>
+      </div>
+      <div class="desc">
+        <p>粘贴订阅链接提取纯 proxies 节点 YAML</p>
+        <p>可直接复制粘贴进 Stash 覆写使用</p>
+      </div>
+    </header>
+
+    <section class="form-row">
+      <div class="input-wrap">
+        <input
+          id="subUrl"
+          type="url"
+          placeholder="请输入 https:// 开头的 Clash / Stash 订阅链接"
+          autocomplete="off"
+          spellcheck="false"
+        />
+        <button id="pasteBtn" class="btn-paste" type="button">粘贴</button>
+      </div>
+      <button id="extractBtn" class="btn-extract" type="button">提取节点</button>
+    </section>
+
+    <div id="status" class="status"></div>
+
+    <section class="result-box">
+      <div class="result-bar">
+        <span id="metaInfo">YAML 输出预览</span>
+        <button id="copyBtn" class="btn-copy" type="button">一键复制</button>
+      </div>
+      <pre id="yamlOutput">proxies:
+  # 在上方输入订阅链接后点击“提取节点”</pre>
+    </section>
+  </main>
+
+  <script>
+    const subUrlInput = document.getElementById('subUrl');
+    const pasteBtn = document.getElementById('pasteBtn');
+    const extractBtn = document.getElementById('extractBtn');
+    const statusEl = document.getElementById('status');
+    const yamlOutput = document.getElementById('yamlOutput');
+    const metaInfo = document.getElementById('metaInfo');
+    const copyBtn = document.getElementById('copyBtn');
+
+    function setStatus(msg, type = '') {
+      statusEl.textContent = msg;
+      statusEl.className = 'status' + (type ? ' ' + type : '');
+    }
+
+    pasteBtn.addEventListener('click', async () => {
+      try {
+        const text = await navigator.clipboard.readText();
+        if (text) {
+          subUrlInput.value = text.trim();
+          setStatus('已粘贴剪贴板内容', 'success');
+        } else {
+          setStatus('剪贴板为空', 'error');
+        }
+      } catch {
+        setStatus('无法自动读取剪贴板，请在输入框内长按或 Ctrl+V 粘贴', 'error');
+      }
+    });
+
+    async function doExtract() {
+      const url = subUrlInput.value.trim();
+      if (!url) {
+        setStatus('请先输入订阅链接', 'error');
+        subUrlInput.focus();
+        return;
+      }
+
+      extractBtn.disabled = true;
+      extractBtn.textContent = '提取中...';
+      setStatus('正在拉取并解析订阅节点...');
+
+      try {
+        const res = await fetch('/api/extract', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url }),
+        });
+        const data = await res.json();
+
+        if (!res.ok) {
+          throw new Error(data.error || '提取失败');
+        }
+
+        yamlOutput.textContent = data.yaml;
+        metaInfo.textContent = `已提取 ${data.count} 个节点`;
+        setStatus(`提取成功，共 ${data.count} 个节点`, 'success');
+      } catch (err) {
+        setStatus(err.message || '请求失败，请检查链接或稍后再试', 'error');
+      } finally {
+        extractBtn.disabled = false;
+        extractBtn.textContent = '提取节点';
+      }
+    }
+
+    extractBtn.addEventListener('click', doExtract);
+    subUrlInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') doExtract();
+    });
+
+    copyBtn.addEventListener('click', async () => {
+      const text = yamlOutput.textContent;
+      try {
+        await navigator.clipboard.writeText(text);
+        const old = copyBtn.textContent;
+        copyBtn.textContent = '已复制';
+        setStatus('已复制到剪贴板，可直接粘贴进 Stash 覆写', 'success');
+        setTimeout(() => {
+          copyBtn.textContent = old;
+        }, 1500);
+      } catch {
+        setStatus('复制失败，请手动全选代码框内容复制', 'error');
+      }
+    });
+  </script>
+</body>
+</html>
