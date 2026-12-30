@@ -170,7 +170,6 @@ function cleanFlagAndQuoteName(rawName) {
   if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
     s = s.slice(1, -1).trim();
   }
-  // 去除常见国旗区域指示符和前导空格
   s = s.replace(/[\u{1F1E6}-\u{1F1FF}]{2}/gu, '').trim();
   return `"${s.replace(/"/g, '\\"')}"`;
 }
@@ -179,7 +178,6 @@ function isNoticeNode(rawName) {
   return /(过滤掉|升级客户端|到期时间|剩余流量|套餐|官网|客服|群组)/.test(String(rawName || ''));
 }
 
-// 解析单行流式映射 { k: v, ... }
 function parseFlowMap(inner) {
   const obj = {};
   let cur = '';
@@ -233,8 +231,34 @@ function formatNormalizedProxy(node) {
   if (node.uuid !== undefined) {
     lines.push(`    uuid: "${String(node.uuid).replace(/"/g, '\\"')}"`);
   }
+  if (node.alterId !== undefined && node.type === 'vmess') {
+    lines.push(`    alterId: ${Number(node.alterId) || 0}`);
+  }
+  if (node.tls !== undefined) {
+    lines.push(`    tls: ${Boolean(node.tls)}`);
+  }
+  if (node.servername) {
+    lines.push(`    servername: ${node.servername}`);
+  }
+  if (node.sni) {
+    lines.push(`    sni: ${node.sni}`);
+  }
+  if (node.skipCertVerify !== undefined) {
+    lines.push(`    skip-cert-verify: ${Boolean(node.skipCertVerify)}`);
+  }
+  if (node.network) {
+    lines.push(`    network: ${node.network}`);
+  }
+  if (node.wsOpts) {
+    lines.push(`    ws-opts:`);
+    lines.push(`      path: "${String(node.wsOpts.path || '/').replace(/"/g, '\\"')}"`);
+    if (node.wsOpts.host) {
+      lines.push(`      headers:`);
+      lines.push(`        Host: ${node.wsOpts.host}`);
+    }
+  }
   if (node.udp !== undefined) {
-    lines.push(`    udp: ${String(node.udp).toLowerCase() === 'true' ? 'true' : 'false'}`);
+    lines.push(`    udp: ${String(node.udp).toLowerCase() === 'true' || node.udp === true ? 'true' : 'false'}`);
   }
 
   const obfsMode = node.obfs || node['plugin-mode'] || '';
@@ -247,6 +271,224 @@ function formatNormalizedProxy(node) {
   }
 
   return lines.join('\n');
+}
+
+function decodeBase64Safe(str) {
+  const cleaned = str.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
+  if (!cleaned || !/^[A-Za-z0-9+/=]+$/.test(cleaned)) return null;
+  const padLen = (4 - (cleaned.length % 4)) % 4;
+  const padded = cleaned + '='.repeat(padLen);
+  const decoded = Buffer.from(padded, 'base64').toString('utf8');
+  if (!decoded || decoded.includes('\uFFFD')) return null;
+  return decoded;
+}
+
+function parseShareUriToNode(rawUri) {
+  const line = rawUri.trim();
+  if (!line) return null;
+
+  // 1. ss://
+  if (line.startsWith('ss://')) {
+    try {
+      const withoutScheme = line.slice(5);
+      const hashIdx = withoutScheme.indexOf('#');
+      const name = hashIdx >= 0 ? decodeURIComponent(withoutScheme.slice(hashIdx + 1)) : 'SS Node';
+      const mainPart = hashIdx >= 0 ? withoutScheme.slice(0, hashIdx) : withoutScheme;
+      const qIdx = mainPart.indexOf('?');
+      const bodyPart = qIdx >= 0 ? mainPart.slice(0, qIdx) : mainPart;
+      const queryPart = qIdx >= 0 ? new URLSearchParams(mainPart.slice(qIdx + 1)) : null;
+
+      let userInfo = '';
+      let hostPort = '';
+      const atIdx = bodyPart.lastIndexOf('@');
+      if (atIdx >= 0) {
+        userInfo = bodyPart.slice(0, atIdx);
+        hostPort = bodyPart.slice(atIdx + 1);
+        const decodedUser = decodeBase64Safe(userInfo);
+        if (decodedUser && decodedUser.includes(':')) userInfo = decodedUser;
+      } else {
+        const decodedAll = decodeBase64Safe(bodyPart);
+        if (!decodedAll) return null;
+        const m = decodedAll.match(/^([^:]+):(.+)@([^@]+)$/);
+        if (!m) return null;
+        userInfo = `${m[1]}:${m[2]}`;
+        hostPort = m[3];
+      }
+
+      const colonIdx = userInfo.indexOf(':');
+      if (colonIdx === -1) return null;
+      const cipher = userInfo.slice(0, colonIdx);
+      const password = userInfo.slice(colonIdx + 1);
+
+      const lastColon = hostPort.lastIndexOf(':');
+      if (lastColon === -1) return null;
+      const server = hostPort.slice(0, lastColon).replace(/^\[|\]$/g, '');
+      const port = Number(hostPort.slice(lastColon + 1));
+      if (!server || !port) return null;
+
+      const node = { name, type: 'ss', server, port, cipher, password, udp: true };
+      if (queryPart && queryPart.get('plugin')) {
+        const pStr = queryPart.get('plugin');
+        if (pStr.includes('obfs')) {
+          node.plugin = 'obfs';
+          const modeMatch = pStr.match(/obfs=([^;]+)/);
+          const hostMatch = pStr.match(/obfs-host=([^;]+)/);
+          node.obfs = modeMatch ? modeMatch[1] : 'http';
+          if (hostMatch) node['obfs-host'] = hostMatch[1];
+        }
+      }
+      return node;
+    } catch {
+      return null;
+    }
+  }
+
+  // 2. vmess://
+  if (line.startsWith('vmess://')) {
+    try {
+      const jsonStr = decodeBase64Safe(line.slice(8));
+      if (!jsonStr) return null;
+      const cfg = JSON.parse(jsonStr);
+      const server = cfg.add;
+      const port = Number(cfg.port);
+      if (!server || !port || !cfg.id) return null;
+
+      const node = {
+        name: cfg.ps || 'VMess Node',
+        type: 'vmess',
+        server,
+        port,
+        uuid: cfg.id,
+        alterId: Number(cfg.aid || 0),
+        cipher: cfg.scy || 'auto',
+        udp: true,
+      };
+      if (cfg.tls === 'tls') {
+        node.tls = true;
+        if (cfg.sni) node.servername = cfg.sni;
+      }
+      if (cfg.net === 'ws') {
+        node.network = 'ws';
+        node.wsOpts = { path: cfg.path || '/', host: cfg.host || cfg.sni || '' };
+      }
+      return node;
+    } catch {
+      return null;
+    }
+  }
+
+  // 3. vless://
+  if (line.startsWith('vless://')) {
+    try {
+      const u = new URL(line);
+      const server = u.hostname.replace(/^\[|\]$/g, '');
+      const port = Number(u.port);
+      const uuid = decodeURIComponent(u.username || '');
+      if (!server || !port || !uuid) return null;
+
+      const q = u.searchParams;
+      const node = {
+        name: u.hash ? decodeURIComponent(u.hash.slice(1)) : 'VLESS Node',
+        type: 'vless',
+        server,
+        port,
+        uuid,
+        udp: true,
+      };
+      const sec = q.get('security');
+      if (sec === 'tls' || sec === 'reality') {
+        node.tls = true;
+        if (q.get('sni')) node.servername = q.get('sni');
+      }
+      if (q.get('type') === 'ws') {
+        node.network = 'ws';
+        node.wsOpts = { path: q.get('path') || '/', host: q.get('host') || q.get('sni') || '' };
+      }
+      return node;
+    } catch {
+      return null;
+    }
+  }
+
+  // 4. trojan://
+  if (line.startsWith('trojan://')) {
+    try {
+      const u = new URL(line);
+      const server = u.hostname.replace(/^\[|\]$/g, '');
+      const port = Number(u.port);
+      const password = decodeURIComponent(u.username || '');
+      if (!server || !port || !password) return null;
+
+      const q = u.searchParams;
+      const node = {
+        name: u.hash ? decodeURIComponent(u.hash.slice(1)) : 'Trojan Node',
+        type: 'trojan',
+        server,
+        port,
+        password,
+        udp: true,
+      };
+      if (q.get('sni')) node.sni = q.get('sni');
+      if (q.get('allowInsecure') === '1') node.skipCertVerify = true;
+      if (q.get('type') === 'ws') {
+        node.network = 'ws';
+        node.wsOpts = { path: q.get('path') || '/', host: q.get('host') || q.get('sni') || '' };
+      }
+      return node;
+    } catch {
+      return null;
+    }
+  }
+
+  // 5. hysteria2:// 或 hy2://
+  if (line.startsWith('hysteria2://') || line.startsWith('hy2://')) {
+    try {
+      const u = new URL(line);
+      const server = u.hostname.replace(/^\[|\]$/g, '');
+      const port = Number(u.port);
+      const password = decodeURIComponent(u.username || '');
+      if (!server || !port || !password) return null;
+
+      const q = u.searchParams;
+      const node = {
+        name: u.hash ? decodeURIComponent(u.hash.slice(1)) : 'Hysteria2 Node',
+        type: 'hysteria2',
+        server,
+        port,
+        password,
+        udp: true,
+      };
+      if (q.get('sni')) node.sni = q.get('sni');
+      if (q.get('insecure') === '1') node.skipCertVerify = true;
+      return node;
+    } catch {
+      return null;
+    }
+  }
+
+  return null;
+}
+
+function extractProxiesFromBase64(content) {
+  const decoded = decodeBase64Safe(content.trim());
+  if (!decoded) return null;
+
+  const lines = decoded.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  if (lines.length === 0) return null;
+
+  const formattedItems = [];
+  for (const line of lines) {
+    const parsedNode = parseShareUriToNode(line);
+    if (!parsedNode) continue;
+    const norm = formatNormalizedProxy(parsedNode);
+    if (norm) formattedItems.push(norm);
+  }
+
+  if (formattedItems.length === 0) return null;
+  return {
+    yaml: 'proxies:\n' + formattedItems.join('\n\n'),
+    count: formattedItems.length,
+  };
 }
 
 function extractProxiesFromYaml(content) {
@@ -262,7 +504,10 @@ function extractProxiesFromYaml(content) {
       break;
     }
   }
-  if (startIdx === -1) return null;
+
+  if (startIdx === -1) {
+    return extractProxiesFromBase64(content);
+  }
 
   const blockLines = [];
   for (let i = startIdx + 1; i < lines.length; i++) {
@@ -286,7 +531,6 @@ function extractProxiesFromYaml(content) {
     }
   }
 
-  // 如果原订阅本就是多行块格式且未被 flowMatch 命中，走回退标准化提取
   if (formattedItems.length === 0 && blockLines.length > 0) {
     const fallback = [];
     for (const line of blockLines) {
@@ -367,7 +611,7 @@ const server = http.createServer(async (req, res) => {
 
       if (!result) {
         return sendJson(res, 422, {
-          error: '未在该订阅中检测到 Clash / Stash 的 proxies: YAML 节点区块，请确认订阅格式。',
+          error: '未在该订阅中检测到 Clash / Stash 的 proxies: YAML 节点区块或可解析的 Base64 节点列表，请确认订阅格式。',
         });
       }
 
