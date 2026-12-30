@@ -292,7 +292,14 @@ function parseShareUriToNode(rawUri) {
     try {
       const withoutScheme = line.slice(5);
       const hashIdx = withoutScheme.indexOf('#');
-      const name = hashIdx >= 0 ? decodeURIComponent(withoutScheme.slice(hashIdx + 1)) : 'SS Node';
+      let name = 'SS Node';
+      if (hashIdx >= 0) {
+        try {
+          name = decodeURIComponent(withoutScheme.slice(hashIdx + 1));
+        } catch {
+          name = withoutScheme.slice(hashIdx + 1);
+        }
+      }
       const mainPart = hashIdx >= 0 ? withoutScheme.slice(0, hashIdx) : withoutScheme;
       const qIdx = mainPart.indexOf('?');
       const bodyPart = qIdx >= 0 ? mainPart.slice(0, qIdx) : mainPart;
@@ -328,11 +335,14 @@ function parseShareUriToNode(rawUri) {
 
       const node = { name, type: 'ss', server, port, cipher, password, udp: true };
       if (queryPart && queryPart.get('plugin')) {
-        const pStr = queryPart.get('plugin');
+        let pStr = queryPart.get('plugin');
+        try {
+          pStr = decodeURIComponent(pStr);
+        } catch {}
         if (pStr.includes('obfs')) {
           node.plugin = 'obfs';
-          const modeMatch = pStr.match(/obfs=([^;]+)/);
-          const hostMatch = pStr.match(/obfs-host=([^;]+)/);
+          const modeMatch = pStr.match(/(?:^|;)obfs=([^;]+)/);
+          const hostMatch = pStr.match(/(?:^|;)obfs-host=([^;]+)/);
           node.obfs = modeMatch ? modeMatch[1] : 'http';
           if (hostMatch) node['obfs-host'] = hostMatch[1];
         }
@@ -478,6 +488,7 @@ function extractProxiesFromBase64(content) {
 
   const formattedItems = [];
   for (const line of lines) {
+    if (/^(STATUS|REMARKS|USERINFO)=/i.test(line)) continue;
     const parsedNode = parseShareUriToNode(line);
     if (!parsedNode) continue;
     const norm = formatNormalizedProxy(parsedNode);
