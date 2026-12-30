@@ -1,0 +1,13 @@
+sub.carvenouyang.cc.cd {
+    encode gzip zstd
+
+    handle /api/* {
+        reverse_proxy sub-extractor:3000
+    }
+
+    handle {
+        root * /srv
+        try_files {path} /index.html
+        file_server
+    }
+}
