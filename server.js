@@ -178,21 +178,42 @@ function isNoticeNode(rawName) {
   return /(过滤掉|升级客户端|到期时间|剩余流量|套餐|官网|客服|群组)/.test(String(rawName || ''));
 }
 
-function parseFlowMap(inner) {
+function stripQuotes(val) {
+  const s = String(val ?? '').trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    return s.slice(1, -1);
+  }
+  return s;
+}
+
+function quoteYamlStr(val) {
+  return `"${String(val ?? '').replace(/"/g, '\\"')}"`;
+}
+
+function parseInlineObject(raw) {
+  const s = String(raw || '').trim().replace(/^\{|\}$/g, '').trim();
+  if (!s) return {};
   const obj = {};
   let cur = '';
   let quote = null;
+  let braceDepth = 0;
   const tokens = [];
 
-  for (let i = 0; i < inner.length; i++) {
-    const ch = inner[i];
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
     if (quote) {
       cur += ch;
-      if (ch === quote && inner[i - 1] !== '\\') quote = null;
+      if (ch === quote && s[i - 1] !== '\\') quote = null;
     } else if (ch === '"' || ch === "'") {
       quote = ch;
       cur += ch;
-    } else if (ch === ',') {
+    } else if (ch === '{') {
+      braceDepth += 1;
+      cur += ch;
+    } else if (ch === '}') {
+      braceDepth = Math.max(0, braceDepth - 1);
+      cur += ch;
+    } else if (ch === ',' && braceDepth === 0) {
       tokens.push(cur.trim());
       cur = '';
     } else {
@@ -204,14 +225,24 @@ function parseFlowMap(inner) {
   for (const tk of tokens) {
     const idx = tk.indexOf(':');
     if (idx === -1) continue;
-    const k = tk.slice(0, idx).trim();
-    let v = tk.slice(idx + 1).trim();
-    if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
-      v = v.slice(1, -1);
+    const k = stripQuotes(tk.slice(0, idx));
+    const vRaw = tk.slice(idx + 1).trim();
+    if (!k) continue;
+    if (vRaw.startsWith('{') && vRaw.endsWith('}')) {
+      obj[k] = parseInlineObject(vRaw);
+    } else {
+      const unquoted = stripQuotes(vRaw);
+      if (unquoted.toLowerCase() === 'true') obj[k] = true;
+      else if (unquoted.toLowerCase() === 'false') obj[k] = false;
+      else if (unquoted.toLowerCase() === 'null') obj[k] = null;
+      else obj[k] = unquoted;
     }
-    obj[k] = v;
   }
   return obj;
+}
+
+function parseFlowMap(inner) {
+  return parseInlineObject(inner);
 }
 
 function formatNormalizedProxy(node) {
@@ -220,53 +251,113 @@ function formatNormalizedProxy(node) {
 
   const lines = [];
   lines.push(`  - name: ${cleanFlagAndQuoteName(node.name)}`);
-  lines.push(`    type: ${node.type}`);
-  lines.push(`    server: ${node.server}`);
-  lines.push(`    port: ${node.port}`);
+  lines.push(`    type: ${stripQuotes(node.type)}`);
+  lines.push(`    server: ${stripQuotes(node.server)}`);
+  lines.push(`    port: ${Number(stripQuotes(node.port)) || stripQuotes(node.port)}`);
 
-  if (node.cipher) lines.push(`    cipher: ${node.cipher}`);
-  if (node.password !== undefined) {
-    lines.push(`    password: "${String(node.password).replace(/"/g, '\\"')}"`);
-    if (node.type === 'hysteria2' && node.auth === undefined) {
-      lines.push(`    auth: "${String(node.password).replace(/"/g, '\\"')}"`);
-    }
-  } else if (node.type === 'hysteria2' && node.auth === undefined) {
-    lines.push(`    auth: ""`);
+  if (node.ports) lines.push(`    ports: ${quoteYamlStr(stripQuotes(node.ports))}`);
+  if (node.mport) lines.push(`    mport: ${quoteYamlStr(stripQuotes(node.mport))}`);
+  if (node.cipher) lines.push(`    cipher: ${stripQuotes(node.cipher)}`);
+
+  const nodeType = String(stripQuotes(node.type)).toLowerCase();
+  if (node.password !== undefined && node.password !== null) {
+    lines.push(`    password: ${quoteYamlStr(stripQuotes(node.password))}`);
   }
-  if (node.auth !== undefined) {
-    lines.push(`    auth: "${String(node.auth).replace(/"/g, '\\"')}"`);
+  if (nodeType === 'hysteria2') {
+    const authVal =
+      node.auth !== undefined && node.auth !== null && String(node.auth) !== ''
+        ? stripQuotes(node.auth)
+        : node.password !== undefined && node.password !== null
+          ? stripQuotes(node.password)
+          : '';
+    lines.push(`    auth: ${quoteYamlStr(authVal)}`);
+  } else if (node.auth !== undefined && node.auth !== null) {
+    lines.push(`    auth: ${quoteYamlStr(stripQuotes(node.auth))}`);
   }
-  if (node.uuid !== undefined) {
-    lines.push(`    uuid: "${String(node.uuid).replace(/"/g, '\\"')}"`);
+
+  if (node.uuid !== undefined && node.uuid !== null) {
+    lines.push(`    uuid: ${quoteYamlStr(stripQuotes(node.uuid))}`);
   }
-  if (node.alterId !== undefined && node.type === 'vmess') {
-    lines.push(`    alterId: ${Number(node.alterId) || 0}`);
+  if (node.flow && node.flow !== 'null') {
+    lines.push(`    flow: ${stripQuotes(node.flow)}`);
   }
-  if (node.tls !== undefined) {
+  if (node.alterId !== undefined && nodeType === 'vmess') {
+    lines.push(`    alterId: ${Number(stripQuotes(node.alterId)) || 0}`);
+  }
+  if (node.tls !== undefined && node.tls !== null) {
     lines.push(`    tls: ${Boolean(node.tls)}`);
   }
   if (node.servername) {
-    lines.push(`    servername: ${node.servername}`);
+    lines.push(`    servername: ${stripQuotes(node.servername)}`);
   }
   if (node.sni) {
-    lines.push(`    sni: ${node.sni}`);
+    lines.push(`    sni: ${stripQuotes(node.sni)}`);
   }
-  if (node.skipCertVerify !== undefined) {
+  if (node['server-cert-fingerprint']) {
+    lines.push(`    server-cert-fingerprint: ${stripQuotes(node['server-cert-fingerprint'])}`);
+  }
+  if (node['client-fingerprint'] && node['client-fingerprint'] !== 'null') {
+    lines.push(`    client-fingerprint: ${stripQuotes(node['client-fingerprint'])}`);
+  }
+  if (node['skip-cert-verify'] !== undefined && node['skip-cert-verify'] !== null) {
+    lines.push(`    skip-cert-verify: ${Boolean(node['skip-cert-verify'])}`);
+  } else if (node.skipCertVerify !== undefined && node.skipCertVerify !== null) {
     lines.push(`    skip-cert-verify: ${Boolean(node.skipCertVerify)}`);
   }
-  if (node.network) {
-    lines.push(`    network: ${node.network}`);
-  }
-  if (node.wsOpts) {
-    lines.push(`    ws-opts:`);
-    lines.push(`      path: "${String(node.wsOpts.path || '/').replace(/"/g, '\\"')}"`);
-    if (node.wsOpts.host) {
-      lines.push(`      headers:`);
-      lines.push(`        Host: ${node.wsOpts.host}`);
+
+  const realOpts =
+    node['reality-opts'] && typeof node['reality-opts'] === 'object'
+      ? node['reality-opts']
+      : null;
+  if (realOpts && (realOpts['public-key'] || realOpts['short-id'])) {
+    lines.push(`    reality-opts:`);
+    if (realOpts['public-key']) {
+      lines.push(`      public-key: ${stripQuotes(realOpts['public-key'])}`);
+    }
+    if (realOpts['short-id'] !== undefined && realOpts['short-id'] !== null) {
+      lines.push(`      short-id: ${quoteYamlStr(stripQuotes(realOpts['short-id']))}`);
     }
   }
-  if (node.udp !== undefined) {
-    lines.push(`    udp: ${String(node.udp).toLowerCase() === 'true' || node.udp === true ? 'true' : 'false'}`);
+
+  const netType = node.network || (node['ws-opts'] || node['ws-path'] ? 'ws' : '');
+  if (netType) {
+    lines.push(`    network: ${stripQuotes(netType)}`);
+  }
+
+  const wsObj =
+    node['ws-opts'] && typeof node['ws-opts'] === 'object'
+      ? node['ws-opts']
+      : node.wsOpts && typeof node.wsOpts === 'object'
+        ? node.wsOpts
+        : null;
+  const wsPath = wsObj?.path ?? node['ws-path'] ?? null;
+  const wsHost =
+    (wsObj?.headers && typeof wsObj.headers === 'object' && (wsObj.headers.Host || wsObj.headers.host)) ||
+    (node['ws-headers'] && typeof node['ws-headers'] === 'object' && (node['ws-headers'].Host || node['ws-headers'].host)) ||
+    null;
+
+  if (wsPath || wsHost) {
+    lines.push(`    ws-opts:`);
+    lines.push(`      path: ${quoteYamlStr(stripQuotes(wsPath || '/'))}`);
+    if (wsHost) {
+      lines.push(`      headers:`);
+      lines.push(`        Host: ${stripQuotes(wsHost)}`);
+    }
+    if (wsPath) {
+      lines.push(`    ws-path: ${quoteYamlStr(stripQuotes(wsPath))}`);
+    }
+    if (wsHost) {
+      lines.push(`    ws-headers:`);
+      lines.push(`      Host: ${stripQuotes(wsHost)}`);
+    }
+  }
+
+  if (node.udp !== undefined && node.udp !== null) {
+    const udpBool =
+      typeof node.udp === 'boolean'
+        ? node.udp
+        : String(stripQuotes(node.udp)).toLowerCase() === 'true';
+    lines.push(`    udp: ${udpBool ? 'true' : 'false'}`);
   }
 
   const obfsMode = node.obfs || node['plugin-mode'] || '';
@@ -274,8 +365,8 @@ function formatNormalizedProxy(node) {
   if (node.plugin === 'obfs' || obfsMode) {
     lines.push(`    plugin: obfs`);
     lines.push(`    plugin-opts:`);
-    lines.push(`      mode: ${obfsMode || 'http'}`);
-    if (obfsHost) lines.push(`      host: ${obfsHost}`);
+    lines.push(`      mode: ${stripQuotes(obfsMode || 'http')}`);
+    if (obfsHost) lines.push(`      host: ${stripQuotes(obfsHost)}`);
   }
 
   return lines.join('\n');
