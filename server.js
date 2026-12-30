@@ -227,6 +227,14 @@ function formatNormalizedProxy(node) {
   if (node.cipher) lines.push(`    cipher: ${node.cipher}`);
   if (node.password !== undefined) {
     lines.push(`    password: "${String(node.password).replace(/"/g, '\\"')}"`);
+    if (node.type === 'hysteria2' && node.auth === undefined) {
+      lines.push(`    auth: "${String(node.password).replace(/"/g, '\\"')}"`);
+    }
+  } else if (node.type === 'hysteria2' && node.auth === undefined) {
+    lines.push(`    auth: ""`);
+  }
+  if (node.auth !== undefined) {
+    lines.push(`    auth: "${String(node.auth).replace(/"/g, '\\"')}"`);
   }
   if (node.uuid !== undefined) {
     lines.push(`    uuid: "${String(node.uuid).replace(/"/g, '\\"')}"`);
@@ -273,6 +281,45 @@ function formatNormalizedProxy(node) {
   return lines.join('\n');
 }
 
+function normalizeBlockLinesWithHy2Auth(lines) {
+  if (!lines || lines.length === 0) return [];
+
+  let isHy2 = false;
+  let hasAuth = false;
+  let passwordRaw = null;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (/^type\s*:\s*hysteria2\b/i.test(trimmed)) {
+      isHy2 = true;
+    }
+    if (/^auth\s*:/i.test(trimmed)) {
+      hasAuth = true;
+    }
+    const pwMatch = trimmed.match(/^password\s*:\s*(.+)$/i);
+    if (pwMatch) {
+      passwordRaw = pwMatch[1].trim();
+    }
+  }
+
+  const normalized = [];
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('-')) {
+      normalized.push('  ' + trimmed);
+    } else {
+      normalized.push('    ' + trimmed);
+    }
+  }
+
+  if (isHy2 && !hasAuth) {
+    const authValue = passwordRaw !== null ? passwordRaw : '""';
+    normalized.push(`    auth: ${authValue}`);
+  }
+
+  return normalized;
+}
+
 function extractProxiesFromYaml(content) {
   const lines = content.replace(/^\uFEFF/, '').split(/\r?\n/);
   let startIdx = -1;
@@ -314,15 +361,25 @@ function extractProxiesFromYaml(content) {
   }
 
   if (formattedItems.length === 0 && blockLines.length > 0) {
-    const fallback = [];
+    const chunks = [];
+    let current = [];
+
     for (const line of blockLines) {
       const trimmed = line.trim();
       if (trimmed.startsWith('-')) {
-        fallback.push('  ' + trimmed);
-      } else {
-        fallback.push('    ' + trimmed);
+        if (current.length > 0) chunks.push(current);
+        current = [trimmed];
+      } else if (current.length > 0) {
+        current.push(trimmed);
       }
     }
+    if (current.length > 0) chunks.push(current);
+
+    const fallback = [];
+    for (const chunk of chunks) {
+      fallback.push(...normalizeBlockLinesWithHy2Auth(chunk));
+    }
+
     const count = fallback.filter((l) => l.startsWith('  -')).length;
     if (count === 0) return null;
     return { yaml: 'proxies:\n' + fallback.join('\n'), count };
