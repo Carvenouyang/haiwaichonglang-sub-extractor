@@ -5,9 +5,9 @@ const net = require('net');
 const { URL } = require('url');
 
 const PORT = 3000;
-const MAX_BYTES = 2 * 1024 * 1024; // 2MB
-const TIMEOUT_MS = 10000;          // 10s
-const RATE_LIMIT = 20;             // 20 次/分钟
+const MAX_BYTES = 2 * 1024 * 1024;
+const TIMEOUT_MS = 10000;
+const RATE_LIMIT = 20;
 const RATE_WINDOW_MS = 60 * 1000;
 const MAX_REDIRECTS = 3;
 
@@ -125,10 +125,7 @@ async function fetchSubscription(rawUrl, redirectCount = 0) {
         timeout: TIMEOUT_MS,
       },
       (res) => {
-        if (
-          [301, 302, 303, 307, 308].includes(res.statusCode) &&
-          res.headers.location
-        ) {
+        if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
           res.resume();
           const nextUrl = new URL(res.headers.location, parsed).toString();
           fetchSubscription(nextUrl, redirectCount + 1).then(resolve).catch(reject);
@@ -154,10 +151,7 @@ async function fetchSubscription(rawUrl, redirectCount = 0) {
           chunks.push(chunk);
         });
 
-        res.on('end', () => {
-          resolve(Buffer.concat(chunks).toString('utf8'));
-        });
-
+        res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
         res.on('error', (err) => reject(err));
       }
     );
@@ -167,10 +161,92 @@ async function fetchSubscription(rawUrl, redirectCount = 0) {
       reject(new Error('请求订阅超时（10 秒）'));
     });
 
-    req.on('error', (err) => {
-      reject(new Error(`拉取订阅失败: ${err.message}`));
-    });
+    req.on('error', (err) => reject(new Error(`拉取订阅失败: ${err.message}`)));
   });
+}
+
+function cleanFlagAndQuoteName(rawName) {
+  let s = String(rawName || '').trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    s = s.slice(1, -1).trim();
+  }
+  // 去除常见国旗区域指示符和前导空格
+  s = s.replace(/[\u{1F1E6}-\u{1F1FF}]{2}/gu, '').trim();
+  return `"${s.replace(/"/g, '\\"')}"`;
+}
+
+function isNoticeNode(rawName) {
+  return /(过滤掉|升级客户端|到期时间|剩余流量|套餐|官网|客服|群组)/.test(String(rawName || ''));
+}
+
+// 解析单行流式映射 { k: v, ... }
+function parseFlowMap(inner) {
+  const obj = {};
+  let cur = '';
+  let quote = null;
+  const tokens = [];
+
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i];
+    if (quote) {
+      cur += ch;
+      if (ch === quote && inner[i - 1] !== '\\') quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+      cur += ch;
+    } else if (ch === ',') {
+      tokens.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur.trim()) tokens.push(cur.trim());
+
+  for (const tk of tokens) {
+    const idx = tk.indexOf(':');
+    if (idx === -1) continue;
+    const k = tk.slice(0, idx).trim();
+    let v = tk.slice(idx + 1).trim();
+    if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
+      v = v.slice(1, -1);
+    }
+    obj[k] = v;
+  }
+  return obj;
+}
+
+function formatNormalizedProxy(node) {
+  if (!node.name || !node.type || !node.server || !node.port) return null;
+  if (isNoticeNode(node.name)) return null;
+
+  const lines = [];
+  lines.push(`  - name: ${cleanFlagAndQuoteName(node.name)}`);
+  lines.push(`    type: ${node.type}`);
+  lines.push(`    server: ${node.server}`);
+  lines.push(`    port: ${node.port}`);
+
+  if (node.cipher) lines.push(`    cipher: ${node.cipher}`);
+  if (node.password !== undefined) {
+    lines.push(`    password: "${String(node.password).replace(/"/g, '\\"')}"`);
+  }
+  if (node.uuid !== undefined) {
+    lines.push(`    uuid: "${String(node.uuid).replace(/"/g, '\\"')}"`);
+  }
+  if (node.udp !== undefined) {
+    lines.push(`    udp: ${String(node.udp).toLowerCase() === 'true' ? 'true' : 'false'}`);
+  }
+
+  const obfsMode = node.obfs || node['plugin-mode'] || '';
+  const obfsHost = node['obfs-host'] || node['plugin-host'] || '';
+  if (node.plugin === 'obfs' || obfsMode) {
+    lines.push(`    plugin: obfs`);
+    lines.push(`    plugin-opts:`);
+    lines.push(`      mode: ${obfsMode || 'http'}`);
+    if (obfsHost) lines.push(`      host: ${obfsHost}`);
+  }
+
+  return lines.join('\n');
 }
 
 function extractProxiesFromYaml(content) {
@@ -186,33 +262,51 @@ function extractProxiesFromYaml(content) {
       break;
     }
   }
-
   if (startIdx === -1) return null;
 
-  const extracted = [];
+  const blockLines = [];
   for (let i = startIdx + 1; i < lines.length; i++) {
     const line = lines[i];
     const trimmed = line.trim();
-
-    if (trimmed === '' || trimmed.startsWith('#')) {
-      continue;
-    }
+    if (!trimmed || trimmed.startsWith('#')) continue;
 
     const indent = line.match(/^\s*/)[0].length;
-    if (indent <= baseIndent && !trimmed.startsWith('-')) {
-      break;
-    }
+    if (indent <= baseIndent && !trimmed.startsWith('-')) break;
+    blockLines.push(line);
+  }
 
-    if (trimmed.startsWith('-')) {
-      extracted.push('  ' + trimmed);
-    } else {
-      extracted.push('    ' + trimmed);
+  const formattedItems = [];
+  for (const rawLine of blockLines) {
+    const trimmed = rawLine.trim();
+    const flowMatch = trimmed.match(/^-\s*\{([\s\S]+)\}\s*$/);
+    if (flowMatch) {
+      const parsedObj = parseFlowMap(flowMatch[1]);
+      const norm = formatNormalizedProxy(parsedObj);
+      if (norm) formattedItems.push(norm);
     }
   }
 
-  if (extracted.length === 0) return null;
-  const count = extracted.filter((l) => l.startsWith('  -')).length;
-  return { yaml: 'proxies:\n' + extracted.join('\n'), count };
+  // 如果原订阅本就是多行块格式且未被 flowMatch 命中，走回退标准化提取
+  if (formattedItems.length === 0 && blockLines.length > 0) {
+    const fallback = [];
+    for (const line of blockLines) {
+      const trimmed = line.trim();
+      if (trimmed.startsWith('-')) {
+        fallback.push('  ' + trimmed);
+      } else {
+        fallback.push('    ' + trimmed);
+      }
+    }
+    const count = fallback.filter((l) => l.startsWith('  -')).length;
+    if (count === 0) return null;
+    return { yaml: 'proxies:\n' + fallback.join('\n'), count };
+  }
+
+  if (formattedItems.length === 0) return null;
+  return {
+    yaml: 'proxies:\n' + formattedItems.join('\n\n'),
+    count: formattedItems.length,
+  };
 }
 
 function sendJson(res, status, data) {
@@ -273,14 +367,11 @@ const server = http.createServer(async (req, res) => {
 
       if (!result) {
         return sendJson(res, 422, {
-          error: '未在该订阅中检测到 Clash / Stash 的 proxies: YAML 节点区块，请确认订阅格式或联系机场确认是否支持 Clash 格式。',
+          error: '未在该订阅中检测到 Clash / Stash 的 proxies: YAML 节点区块，请确认订阅格式。',
         });
       }
 
-      return sendJson(res, 200, {
-        yaml: result.yaml,
-        count: result.count,
-      });
+      return sendJson(res, 200, { yaml: result.yaml, count: result.count });
     } catch (err) {
       return sendJson(res, 400, { error: err.message || '提取失败，请稍后重试' });
     }
