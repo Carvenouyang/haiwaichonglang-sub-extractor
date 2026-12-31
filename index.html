@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Stash 覆写节点提取 - @HaiWaiChongLang</title>
-  <link rel="icon" href="https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/icon/color/stash.png" />
+  <link rel="icon" href="https://stash.ws/images/logo.png" />
   <style>
     :root {
       --bg-deep: #060b16;
@@ -47,7 +47,7 @@
       background: var(--card-bg);
       border: 1px solid var(--card-border);
       border-radius: 20px;
-      padding: 36px 28px 32px;
+      padding: 36px 28px 28px;
       box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
       backdrop-filter: blur(16px);
       -webkit-backdrop-filter: blur(16px);
@@ -55,7 +55,7 @@
 
     .header {
       text-align: center;
-      margin-bottom: 28px;
+      margin-bottom: 26px;
     }
 
     .title-row {
@@ -71,6 +71,7 @@
       height: 38px;
       border-radius: 10px;
       box-shadow: 0 4px 14px rgba(59, 130, 246, 0.35);
+      object-fit: cover;
     }
 
     h1 {
@@ -114,29 +115,27 @@
       line-height: 1.75;
     }
 
-    .form-row {
+    .form-section {
       display: flex;
+      flex-direction: column;
       gap: 10px;
-      margin-bottom: 18px;
-    }
-
-    .input-wrap {
-      position: relative;
-      flex: 1;
-      display: flex;
-      align-items: center;
+      margin-bottom: 14px;
     }
 
     #subUrl {
       width: 100%;
-      height: 48px;
-      padding: 0 74px 0 14px;
+      min-height: 66px;
+      padding: 12px 14px;
       border-radius: 12px;
       border: 1px solid var(--input-border);
       background: var(--input-bg);
       color: var(--text-main);
+      font-family: inherit;
       font-size: 14px;
+      line-height: 1.5;
+      resize: vertical;
       outline: none;
+      word-break: break-all;
       transition: border-color 0.2s, box-shadow 0.2s;
     }
 
@@ -149,31 +148,59 @@
       box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.2);
     }
 
-    .btn-paste {
-      position: absolute;
-      right: 8px;
-      height: 32px;
-      padding: 0 12px;
-      border-radius: 8px;
-      border: 1px solid rgba(148, 168, 208, 0.28);
-      background: rgba(30, 48, 86, 0.85);
-      color: #d8e5ff;
-      font-size: 12.5px;
-      font-weight: 500;
-      cursor: pointer;
-      transition: background 0.15s, border-color 0.15s;
+    .action-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
     }
 
-    .btn-paste:hover {
-      background: rgba(48, 76, 130, 0.95);
+    .tool-btns {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .btn-tool {
+      height: 40px;
+      padding: 0 14px;
+      border-radius: 10px;
+      border: 1px solid rgba(148, 168, 208, 0.28);
+      background: rgba(30, 48, 86, 0.72);
+      color: #d8e5ff;
+      font-size: 13px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: background 0.15s, border-color 0.15s, color 0.15s;
+    }
+
+    .btn-tool:hover {
+      background: rgba(48, 76, 130, 0.92);
       border-color: rgba(148, 168, 208, 0.5);
     }
 
+    .btn-clear {
+      width: 40px;
+      padding: 0;
+      color: #94a8d0;
+    }
+
+    .btn-clear:hover {
+      color: var(--error);
+      border-color: rgba(248, 113, 113, 0.45);
+      background: rgba(248, 113, 113, 0.12);
+    }
+
     .btn-extract {
-      height: 48px;
-      padding: 0 22px;
+      height: 40px;
+      padding: 0 26px;
       border: none;
-      border-radius: 12px;
+      border-radius: 10px;
       background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
       color: #ffffff;
       font-size: 14.5px;
@@ -252,11 +279,33 @@
       tab-size: 2;
     }
 
+    .footer-feedback {
+      margin-top: 22px;
+      text-align: center;
+      font-size: 12.5px;
+      color: #6f84ad;
+    }
+
+    .footer-feedback a {
+      color: var(--tg-text);
+      text-decoration: none;
+      font-weight: 500;
+      margin-left: 4px;
+      transition: opacity 0.15s;
+    }
+
+    .footer-feedback a:hover {
+      text-decoration: underline;
+      opacity: 0.9;
+    }
+
     @media (max-width: 600px) {
-      .container { padding: 28px 18px 24px; }
+      .container { padding: 28px 18px 22px; }
       h1 { font-size: 22px; }
-      .form-row { flex-direction: column; }
-      .btn-extract { width: 100%; }
+      .action-row { flex-direction: column; align-items: stretch; }
+      .tool-btns { width: 100%; }
+      .btn-paste { flex: 1; }
+      .btn-extract { width: 100%; height: 44px; }
     }
   </style>
 </head>
@@ -266,7 +315,7 @@
       <div class="title-row">
         <img
           class="stash-icon"
-          src="https://raw.githubusercontent.com/blackmatrix7/ios_rule_script/master/icon/color/stash.png"
+          src="https://stash.ws/images/logo.png"
           alt="Stash"
         />
         <h1>Stash 覆写节点提取</h1>
@@ -292,18 +341,29 @@
       </div>
     </header>
 
-    <section class="form-row">
-      <div class="input-wrap">
-        <input
-          id="subUrl"
-          type="url"
-          placeholder="请输入 https:// 开头的 Clash / Stash 订阅链接"
-          autocomplete="off"
-          spellcheck="false"
-        />
-        <button id="pasteBtn" class="btn-paste" type="button">粘贴</button>
+    <section class="form-section">
+      <textarea
+        id="subUrl"
+        rows="2"
+        placeholder="请输入 https:// 开头的 Clash / Stash 订阅链接"
+        autocomplete="off"
+        spellcheck="false"
+      ></textarea>
+      <div class="action-row">
+        <div class="tool-btns">
+          <button id="pasteBtn" class="btn-tool btn-paste" type="button">粘贴</button>
+          <button id="clearBtn" class="btn-tool btn-clear" type="button" title="清空输入框" aria-label="清空输入框">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="3 6 5 6 21 6"></polyline>
+              <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+              <path d="M10 11v6"></path>
+              <path d="M14 11v6"></path>
+              <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>
+            </svg>
+          </button>
+        </div>
+        <button id="extractBtn" class="btn-extract" type="button">提取节点</button>
       </div>
-      <button id="extractBtn" class="btn-extract" type="button">提取节点</button>
     </section>
 
     <div id="status" class="status"></div>
@@ -316,11 +376,16 @@
       <pre id="yamlOutput">proxies:
   # 在上方输入订阅链接后点击“提取节点”</pre>
     </section>
+
+    <footer class="footer-feedback">
+      提取失败或节点异常？<a href="https://t.me/+VAeS2EpybDo3NzA1" target="_blank" rel="noopener noreferrer">前往 Telegram 交流群反馈</a>
+    </footer>
   </main>
 
   <script>
     const subUrlInput = document.getElementById('subUrl');
     const pasteBtn = document.getElementById('pasteBtn');
+    const clearBtn = document.getElementById('clearBtn');
     const extractBtn = document.getElementById('extractBtn');
     const statusEl = document.getElementById('status');
     const yamlOutput = document.getElementById('yamlOutput');
@@ -342,8 +407,15 @@
           setStatus('剪贴板为空', 'error');
         }
       } catch {
+        subUrlInput.focus();
         setStatus('无法自动读取剪贴板，请在输入框内长按或 Ctrl+V 粘贴', 'error');
       }
+    });
+
+    clearBtn.addEventListener('click', () => {
+      subUrlInput.value = '';
+      subUrlInput.focus();
+      setStatus('已清空输入框');
     });
 
     async function doExtract() {
@@ -383,7 +455,10 @@
 
     extractBtn.addEventListener('click', doExtract);
     subUrlInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') doExtract();
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        doExtract();
+      }
     });
 
     copyBtn.addEventListener('click', async () => {
