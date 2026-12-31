@@ -78,7 +78,7 @@ async function fetchSubscriptionText(subUrl) {
 function isNoticeNode(name) {
   const text = String(name || "").trim();
   if (!text) return true;
-  return /剩余流量|套餐到期|到期时间|距离下次重置|重置剩余|官网|公告|客服|频道|订阅|节点故障|更新订阅|墙内访问|域名:|https?:\/\//i.test(text);
+  return /剩余流量|套餐到期|到期时间|距离下次重置|重置剩余|官网|公告|客服|频道|订阅|节点故障|更新订阅|墙内访问|域名:|过滤掉|升级客户端|⚠️|https?:\/\//i.test(text);
 }
 
 function unquote(val) {
