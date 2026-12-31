@@ -1,6 +1,5 @@
 const http = require("http");
 const { URL } = require("url");
-const yaml = require("js-yaml");
 
 const PORT = Number(process.env.PORT || 3000);
 const MAX_BODY_SIZE = 1024 * 1024;
@@ -119,7 +118,10 @@ function normalizeAlpn(val) {
       s = s.slice(1, -1).trim();
     }
     if (!s) return undefined;
-    items = s.split(",").map((v) => unquote(v).replace(/^\[+|\]+$/g, "").trim()).filter(Boolean);
+    items = s
+      .split(",")
+      .map((v) => unquote(v).replace(/^\[+|\]+$/g, "").trim())
+      .filter(Boolean);
   }
   return items.length ? Array.from(new Set(items)) : undefined;
 }
@@ -240,6 +242,104 @@ function parseFlowObjectLine(line) {
   return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
 }
 
+function parseBlockProxies(rawText) {
+  const lines = rawText.split(/\r?\n/);
+  const result = [];
+  let inProxies = false;
+  let current = null;
+  let currentListKey = null;
+  let currentObjKey = null;
+
+  const flushCurrent = () => {
+    if (current && Object.keys(current).length > 0) {
+      result.push(current);
+    }
+    current = null;
+    currentListKey = null;
+    currentObjKey = null;
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.replace(/\r$/, "");
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+
+    if (!inProxies) {
+      if (/^proxies\s*:\s*$/.test(trimmed)) {
+        inProxies = true;
+      }
+      continue;
+    }
+
+    if (/^[a-zA-Z0-9_-]+\s*:/.test(line) && !/^\s+/.test(line)) {
+      flushCurrent();
+      break;
+    }
+
+    const indent = line.match(/^\s*/)[0].length;
+
+    if (/^\s*-\s*\{/.test(line)) {
+      flushCurrent();
+      const inlineObj = parseFlowObjectLine(trimmed);
+      if (inlineObj) {
+        result.push(inlineObj);
+      }
+      continue;
+    }
+
+    if (/^\s*-\s+([a-zA-Z0-9_-]+)\s*:\s*(.*)$/.test(line)) {
+      flushCurrent();
+      current = {};
+      const m = line.match(/^\s*-\s+([a-zA-Z0-9_-]+)\s*:\s*(.*)$/);
+      const key = m[1];
+      const valStr = m[2].trim();
+      if (!valStr) {
+        currentListKey = key;
+      } else {
+        current[key] = parseInlineValue(valStr);
+      }
+      continue;
+    }
+
+    if (!current) continue;
+
+    if (currentListKey && /^\s*-\s+(.+)$/.test(line)) {
+      const itemVal = unquote(line.match(/^\s*-\s+(.+)$/)[1]);
+      if (!Array.isArray(current[currentListKey])) {
+        current[currentListKey] = [];
+      }
+      current[currentListKey].push(itemVal);
+      continue;
+    }
+
+    if (indent >= 4 && currentObjKey && /^([a-zA-Z0-9_-]+)\s*:\s*(.*)$/.test(trimmed)) {
+      const m = trimmed.match(/^([a-zA-Z0-9_-]+)\s*:\s*(.*)$/);
+      if (!current[currentObjKey] || typeof current[currentObjKey] !== "object") {
+        current[currentObjKey] = {};
+      }
+      current[currentObjKey][m[1]] = parseInlineValue(m[2]);
+      continue;
+    }
+
+    if (/^([a-zA-Z0-9_-]+)\s*:\s*(.*)$/.test(trimmed)) {
+      currentListKey = null;
+      currentObjKey = null;
+      const m = trimmed.match(/^([a-zA-Z0-9_-]+)\s*:\s*(.*)$/);
+      const key = m[1];
+      const valStr = m[2].trim();
+      if (!valStr) {
+        currentObjKey = key;
+        current[key] = {};
+      } else {
+        current[key] = parseInlineValue(valStr);
+      }
+    }
+  }
+
+  flushCurrent();
+  return result;
+}
+
 function formatNormalizedProxy(p) {
   if (!p || typeof p !== "object") return null;
   const type = String(p.type || "").trim().toLowerCase();
@@ -254,9 +354,9 @@ function formatNormalizedProxy(p) {
     const uuid = String(p.uuid || "").trim();
     const password = String(p.password || "").trim();
     if (!uuid && !password) return null;
-
     const alpn = normalizeAlpn(p.alpn);
-    const out = {
+
+    return {
       name,
       type: "tuic",
       server,
@@ -275,7 +375,6 @@ function formatNormalizedProxy(p) {
       ...(parseNumber(p["request-timeout"]) !== undefined ? { "request-timeout": parseNumber(p["request-timeout"]) } : {}),
       ...(parseNumber(p["max-udp-relay-packet-size"]) !== undefined ? { "max-udp-relay-packet-size": parseNumber(p["max-udp-relay-packet-size"]) } : {})
     };
-    return out;
   }
 
   if (type === "anytls") {
@@ -405,49 +504,75 @@ function extractProxiesFromText(rawText) {
     normalizedList.push(item);
   };
 
-  // 1. 优先尝试标准 YAML 解析
-  try {
-    const doc = yaml.load(rawText, { json: true });
-    if (doc && typeof doc === "object" && Array.isArray(doc.proxies)) {
-      for (const p of doc.proxies) {
-        pushProxy(p);
-      }
-      if (normalizedList.length > 0) {
-        return normalizedList;
-      }
-    }
-  } catch {
-    // 含特殊 YAML 写法或非完整 YAML 时，走逐行/块容错解析
+  const candidates = [];
+  for (const obj of parseBlockProxies(rawText)) {
+    candidates.push(obj);
   }
 
-  // 2. 容错解析行内 `{ ... }` 节点（兼容 tuic / anytls / vless 等）
   const lines = rawText.split(/\r?\n/);
   for (const line of lines) {
     const trimmed = line.trim();
     if (!trimmed.startsWith("- {") && !trimmed.startsWith("{")) continue;
     const obj = parseFlowObjectLine(trimmed);
-    if (obj) {
-      pushProxy(obj);
-    }
+    if (obj) candidates.push(obj);
+  }
+
+  for (const c of candidates) {
+    pushProxy(c);
   }
 
   return normalizedList;
+}
+
+function yamlQuoteStr(val) {
+  return `"${String(val).replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+}
+
+function formatYamlValue(val, indent = 4) {
+  const pad = " ".repeat(indent);
+  if (Array.isArray(val)) {
+    if (val.length === 0) return "[]";
+    return `[${val.map((v) => (typeof v === "string" ? v : String(v))).join(", ")}]`;
+  }
+  if (val && typeof val === "object") {
+    const entries = Object.entries(val);
+    if (!entries.length) return "{}";
+    return (
+      "\n" +
+      entries
+        .map(([k, v]) => `${pad}${k}: ${typeof v === "string" ? yamlQuoteStr(v) : String(v)}`)
+        .join("\n")
+    );
+  }
+  if (typeof val === "string") {
+    return yamlQuoteStr(val);
+  }
+  return String(val);
 }
 
 function buildProxiesYaml(proxies) {
   if (!proxies.length) {
     return "proxies: []\n";
   }
-  const dumped = yaml.dump(
-    { proxies },
-    {
-      lineWidth: -1,
-      noRefs: true,
-      quotingType: '"',
-      forceQuotes: false
-    }
-  );
-  return dumped.endsWith("\n") ? dumped : `${dumped}\n`;
+
+  const blocks = proxies.map((proxy) => {
+    const lines = [];
+    const entries = Object.entries(proxy);
+    entries.forEach(([key, val], idx) => {
+      const prefix = idx === 0 ? "  - " : "    ";
+      if (val && typeof val === "object" && !Array.isArray(val)) {
+        const subLines = Object.entries(val).map(
+          ([sk, sv]) => `      ${sk}: ${typeof sv === "string" ? yamlQuoteStr(sv) : String(sv)}`
+        );
+        lines.push(`${prefix}${key}:\n${subLines.join("\n")}`);
+      } else {
+        lines.push(`${prefix}${key}: ${formatYamlValue(val, 6)}`);
+      }
+    });
+    return lines.join("\n");
+  });
+
+  return `proxies:\n${blocks.join("\n\n")}\n`;
 }
 
 const server = http.createServer(async (req, res) => {
