@@ -249,9 +249,10 @@ function formatNormalizedProxy(node) {
   if (!node.name || !node.type || !node.server || !node.port) return null;
   if (isNoticeNode(node.name)) return null;
 
+  const nodeType = String(stripQuotes(node.type)).toLowerCase();
   const lines = [];
   lines.push(`  - name: ${cleanFlagAndQuoteName(node.name)}`);
-  lines.push(`    type: ${stripQuotes(node.type)}`);
+  lines.push(`    type: ${nodeType}`);
   lines.push(`    server: ${stripQuotes(node.server)}`);
   lines.push(`    port: ${Number(stripQuotes(node.port)) || stripQuotes(node.port)}`);
 
@@ -259,7 +260,6 @@ function formatNormalizedProxy(node) {
   if (node.mport) lines.push(`    mport: ${quoteYamlStr(stripQuotes(node.mport))}`);
   if (node.cipher) lines.push(`    cipher: ${stripQuotes(node.cipher)}`);
 
-  const nodeType = String(stripQuotes(node.type)).toLowerCase();
   if (node.password !== undefined && node.password !== null) {
     lines.push(`    password: ${quoteYamlStr(stripQuotes(node.password))}`);
   }
@@ -284,7 +284,7 @@ function formatNormalizedProxy(node) {
   if (node.alterId !== undefined && nodeType === 'vmess') {
     lines.push(`    alterId: ${Number(stripQuotes(node.alterId)) || 0}`);
   }
-  if (node.tls !== undefined && node.tls !== null) {
+  if (node.tls !== undefined && node.tls !== null && nodeType !== 'anytls') {
     lines.push(`    tls: ${Boolean(node.tls)}`);
   }
   if (node.servername) {
@@ -292,6 +292,14 @@ function formatNormalizedProxy(node) {
   }
   if (node.sni) {
     lines.push(`    sni: ${stripQuotes(node.sni)}`);
+  }
+  if (Array.isArray(node.alpn) && node.alpn.length > 0) {
+    const alpnItems = node.alpn.map((item) => stripQuotes(item)).filter(Boolean);
+    if (alpnItems.length > 0) {
+      lines.push(`    alpn: [${alpnItems.join(', ')}]`);
+    }
+  } else if (typeof node.alpn === 'string' && node.alpn.trim()) {
+    lines.push(`    alpn: [${stripQuotes(node.alpn)}]`);
   }
   if (node['server-cert-fingerprint']) {
     lines.push(`    server-cert-fingerprint: ${stripQuotes(node['server-cert-fingerprint'])}`);
@@ -320,7 +328,7 @@ function formatNormalizedProxy(node) {
   }
 
   const netType = node.network || (node['ws-opts'] || node['ws-path'] ? 'ws' : '');
-  if (netType) {
+  if (netType && nodeType !== 'anytls') {
     lines.push(`    network: ${stripQuotes(netType)}`);
   }
 
@@ -358,6 +366,8 @@ function formatNormalizedProxy(node) {
         ? node.udp
         : String(stripQuotes(node.udp)).toLowerCase() === 'true';
     lines.push(`    udp: ${udpBool ? 'true' : 'false'}`);
+  } else if (nodeType === 'anytls') {
+    lines.push(`    udp: true`);
   }
 
   const obfsMode = node.obfs || node['plugin-mode'] || '';
@@ -376,7 +386,9 @@ function normalizeBlockLinesWithHy2Auth(lines) {
   if (!lines || lines.length === 0) return [];
 
   let isHy2 = false;
+  let isAnyTls = false;
   let hasAuth = false;
+  let hasUdp = false;
   let passwordRaw = null;
 
   for (const line of lines) {
@@ -384,8 +396,14 @@ function normalizeBlockLinesWithHy2Auth(lines) {
     if (/^type\s*:\s*hysteria2\b/i.test(trimmed)) {
       isHy2 = true;
     }
+    if (/^type\s*:\s*anytls\b/i.test(trimmed)) {
+      isAnyTls = true;
+    }
     if (/^auth\s*:/i.test(trimmed)) {
       hasAuth = true;
+    }
+    if (/^udp\s*:/i.test(trimmed)) {
+      hasUdp = true;
     }
     const pwMatch = trimmed.match(/^password\s*:\s*(.+)$/i);
     if (pwMatch) {
@@ -406,6 +424,9 @@ function normalizeBlockLinesWithHy2Auth(lines) {
   if (isHy2 && !hasAuth) {
     const authValue = passwordRaw !== null ? passwordRaw : '""';
     normalized.push(`    auth: ${authValue}`);
+  }
+  if (isAnyTls && !hasUdp) {
+    normalized.push(`    udp: true`);
   }
 
   return normalized;
